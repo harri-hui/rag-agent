@@ -1,7 +1,12 @@
-import { Controller, Get, Res } from '@nestjs/common';
+import { Controller, Get, Query, Res } from '@nestjs/common';
 import { AppService } from './app.service';
 import type { Response } from 'express';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { ChatOllama } from '@langchain/ollama';
+
+const llm = new ChatOllama({
+  model: 'qwen3.5:9b',
+});
 
 @Controller()
 export class AppController {
@@ -53,5 +58,30 @@ export class AppController {
     await send();
     response.end();
     // return this.appService.getStream();
+  }
+
+  @Get('/llm')
+  async getLLM(@Query() query: { message: string }, @Res() response: Response) {
+    const { message } = query;
+    console.time();
+    if (!message) {
+      response.status(400).send('Message parameter is required');
+      return;
+    }
+    response.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    response.setHeader('Transfer-Encoding', 'chunked');
+    console.timeEnd();
+
+    try {
+      const stream = await llm.stream(message);
+      for await (const chunk of stream) {
+        response.write(chunk.content);
+      }
+    } catch (err) {
+      console.error(err);
+      response.write('Error generating response');
+    } finally {
+      response.end();
+    }
   }
 }

@@ -5,6 +5,7 @@ import './App.css';
 function App() {
   const [count, setCount] = useState(0);
   const [streamInfo, setStreamInfo] = useState<string>();
+  const [message, setMessage] = useState('');
 
   const { data: msg = '', isLoading } = useQuery({
     queryKey: ['chatMessage'],
@@ -34,10 +35,34 @@ function App() {
     },
   });
 
+  const handleGetMessage = async () => {
+    setStreamInfo(''); // 重置之前的流式内容
+    try {
+      const res = await fetch(
+        '/api/llm?message=' + encodeURIComponent(message),
+      );
+      const reader = res.body?.getReader();
+      if (!reader) {
+        return;
+      }
+      const decoder = new TextDecoder();
+      let buffer = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        setStreamInfo(buffer);
+      }
+    } catch (error) {
+      console.error(error);
+      setStreamInfo('获取大模型消息失败');
+    }
+  };
+
   return (
     <>
       {isLoading ? 'Loading...' : msg}
-      <section id="center">
+      <section>
         <button
           type="button"
           className="counter"
@@ -57,6 +82,18 @@ function App() {
         <hr />
         {streamInfo}
       </div>
+      <input
+        value={message}
+        onChange={(e) => {
+          setMessage(e.target.value);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            handleGetMessage();
+          }
+        }}
+      />
+      <button onClick={handleGetMessage}>获取大模型消息</button>
     </>
   );
 }
