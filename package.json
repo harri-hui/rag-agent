@@ -5,19 +5,29 @@
   "main": "index.js",
   "scripts": {
     "start": "pnpm -r --parallel start",
-    "lint": "pnpm -r run lint",
+    "lint": "pnpm lint:configs && pnpm -r run lint",
+    "lint:configs": "eslint \"*.mjs\" \"configs/**/*.mjs\" \"apps/*/eslint.config.*\"",
+    "lint:fix": "pnpm lint:configs --fix && pnpm -r run lint:fix",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "commitlint": "commitlint --verbose",
+    "commitlint:last": "commitlint --from HEAD~1 --to HEAD --verbose",
+    "hooks:install": "lefthook install",
+    "hooks:validate": "lefthook validate",
+    "hooks:run": "lefthook run"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "module",
   "devDependencies": {
-    "typescript": "6.0.3",
-    "prettier": "^3.4.2",
-    "@eslint/js": "^10.0.1",
+    "@commitlint/cli": "^21.2.1",
+    "@rag-agent/configs-commitlint": "workspace:*",
+    "@rag-agent/configs-eslint": "workspace:*",
+    "@rag-agent/configs-prettier": "workspace:*",
     "eslint": "^10.6.0",
-    "typescript-eslint": "^8.62.0"
+    "lefthook": "^2.1.10",
+    "prettier": "^3.4.2",
+    "typescript": "6.0.3"
   }
 }

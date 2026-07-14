@@ -1,4 +1,4 @@
-import { baseConfig } from '../../eslint.config.mjs';
+import baseConfig from '@rag-agent/configs-eslint';
 import globals from 'globals';
 import reactHooks from 'eslint-plugin-react-hooks';
 import reactRefresh from 'eslint-plugin-react-refresh';
@@ -8,10 +8,7 @@ export default defineConfig([
   ...baseConfig,
   {
     files: ['**/*.{ts,tsx}'],
-    extends: [
-      reactHooks.configs.flat.recommended,
-      reactRefresh.configs.vite,
-    ],
+    extends: [reactHooks.configs.flat.recommended, reactRefresh.configs.vite],
     languageOptions: {
       globals: globals.browser,
     },

@@ -1,0 +1,29 @@
+min_version: 2.1.10
+glob_matcher: doublestar
+
+pre-commit:
+  parallel: true
+  jobs:
+    - name: prettier
+      run: pnpm exec prettier --check {staged_files}
+      glob: '**/*.{js,jsx,ts,tsx,mjs,cjs,json,jsonc,yml,yaml,md,mdx,css,scss,html}'
+
+    - name: frontend-eslint
+      run: pnpm --filter frontend lint
+      glob: 'apps/frontend/**/*.{js,jsx,ts,tsx,mjs,cjs}'
+
+    - name: server-eslint
+      run: pnpm --filter server lint
+      glob: 'apps/server/**/*.{js,ts,mjs,cjs}'
+
+    - name: configs-eslint
+      run: pnpm lint:configs
+      glob:
+        - '*.mjs'
+        - 'configs/**/*.{js,mjs,cjs}'
+        - 'apps/*/eslint.config.{js,mjs,cjs}'
+
+commit-msg:
+  jobs:
+    - name: commitlint
+      run: pnpm commitlint --edit {1}
