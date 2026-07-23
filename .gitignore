@@ -19,7 +19,6 @@ lerna-debug.log*
 .DS_Store
 
 # Environment variables
-.env
 *.local
 
 # Editor directories and files

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import './App.css';
 
@@ -6,6 +6,14 @@ function App() {
   const [count, setCount] = useState(0);
   const [streamInfo, setStreamInfo] = useState<string>();
   const [message, setMessage] = useState('');
+
+  const { data: userInfo } = useQuery({
+    queryKey: ['userInfo'],
+    queryFn: async () => {
+      const res = await fetch('/api/user');
+      return res.json();
+    },
+  });
 
   const { data: msg = '', isLoading } = useQuery({
     queryKey: ['chatMessage'],
@@ -59,6 +67,10 @@ function App() {
     }
   };
 
+  useEffect(() => {
+    console.log('userInfo', userInfo);
+  }, [userInfo]);
+
   return (
     <>
       {isLoading ? 'Loading...' : msg}
@@ -94,6 +106,7 @@ function App() {
         }}
       />
       <button onClick={handleGetMessage}>获取大模型消息</button>
+      <hr />
     </>
   );
 }
