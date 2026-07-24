@@ -1,9 +1,11 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Logger } from '@nestjs/common';
 import { UserService } from './user.service';
 import { ConfigService } from '@nestjs/config';
 
 @Controller('user')
 export class UserController {
+  private readonly logger = new Logger(UserController.name);
+
   constructor(
     private readonly userService: UserService,
     private readonly configService: ConfigService,
@@ -11,8 +13,14 @@ export class UserController {
 
   @Get()
   getUser() {
-    console.log(this.configService.get('DB'));
-    console.log(this.configService.get('URL'));
+    this.logger.log(
+      {
+        dbConfigured: Boolean(this.configService.get('DB')),
+        urlConfigured: Boolean(this.configService.get('URL')),
+      },
+      'Getting user',
+    );
+
     return this.userService.getUser();
   }
 }
