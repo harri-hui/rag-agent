@@ -1,47 +1,24 @@
 import { Controller, Get, Query, Res } from '@nestjs/common';
-import { AppService } from './app.service';
 import type { Response } from 'express';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ChatOllama } from '@langchain/ollama';
+import { ChatService } from './chat.service';
 
-const llm = new ChatOllama({
-  model: 'qwen3.5:9b',
-});
-
-@Controller()
-export class AppController {
-  constructor(private readonly appService: AppService) {}
+@Controller('chat')
+export class ChatController {
+  constructor(private readonly chatService: ChatService) {}
 
   @Get()
-  getHello(): string {
-    return this.appService.getHello();
-  }
-
-  @Get('/chat')
   getChat(): string {
-    return this.appService.getChat();
+    return this.chatService.getChat();
   }
 
-  @Get('/stream')
+  @Get('stream')
   async getStream(@Res() response: Response) {
     response.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     response.setHeader('Cache-Control', 'no-cache');
     response.setHeader('Connection', 'keep-alive');
 
-    const data = [
-      {
-        name: 'fruit',
-      },
-      {
-        name: 'apple',
-      },
-      {
-        name: 'banana',
-      },
-      {
-        name: 'orange',
-      },
-    ];
+    const data = this.chatService.getStreamData();
 
     let flag = 0;
 
@@ -57,23 +34,20 @@ export class AppController {
 
     await send();
     response.end();
-    // return this.appService.getStream();
   }
 
-  @Get('/llm')
+  @Get('llm')
   async getLLM(@Query() query: { message: string }, @Res() response: Response) {
     const { message } = query;
-    console.time();
     if (!message) {
       response.status(400).send('Message parameter is required');
       return;
     }
     response.setHeader('Content-Type', 'text/plain; charset=utf-8');
     response.setHeader('Transfer-Encoding', 'chunked');
-    console.timeEnd();
 
     try {
-      const stream = await llm.stream(message);
+      const stream = await this.chatService.streamLLM(message);
       for await (const chunk of stream) {
         response.write(chunk.content);
       }

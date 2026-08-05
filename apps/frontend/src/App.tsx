@@ -26,7 +26,7 @@ function App() {
   const { mutate: fetchStream, isPending } = useMutation({
     mutationFn: async () => {
       setStreamInfo(''); // 发起新请求时重置之前的内容
-      const res = await fetch('/api/stream');
+      const res = await fetch('/api/chat/stream');
       const reader = res.body?.getReader();
       if (!reader) {
         return;
@@ -47,7 +47,7 @@ function App() {
     setStreamInfo(''); // 重置之前的流式内容
     try {
       const res = await fetch(
-        '/api/llm?message=' + encodeURIComponent(message),
+        '/api/chat/llm?message=' + encodeURIComponent(message),
       );
       const reader = res.body?.getReader();
       if (!reader) {
