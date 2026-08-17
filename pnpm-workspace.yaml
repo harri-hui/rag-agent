@@ -4,5 +4,6 @@ packages:
   - docker/*
   - configs/*
 
-onlyBuiltDependencies:
-  - lefthook
+allowBuilds:
+  lefthook: true
+  unrs-resolver: true
