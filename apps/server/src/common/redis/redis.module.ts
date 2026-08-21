@@ -18,6 +18,13 @@ import { REDIS_CLIENT } from './redis.constants';
           socket: {
             host,
             port,
+            connectTimeout: 3000,
+            reconnectStrategy(retries) {
+              if (retries > 3) {
+                return new Error('Redis 连接重试次数超限');
+              }
+              return Math.min(retries * 200, 1000);
+            },
           },
         });
         client.on('error', (err) => {

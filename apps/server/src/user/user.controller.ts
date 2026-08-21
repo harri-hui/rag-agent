@@ -1,5 +1,6 @@
 import { Controller, Get, Logger } from '@nestjs/common';
 import { UserService } from './user.service';
+import type { UserProfileResponse } from './user.service';
 import { ConfigService } from '@nestjs/config';
 
 @Controller('user')
@@ -12,7 +13,7 @@ export class UserController {
   ) {}
 
   @Get()
-  getUser() {
+  async getUser(): Promise<UserProfileResponse> {
     this.logger.log(
       {
         dbConfigured: Boolean(this.configService.get('DB')),
