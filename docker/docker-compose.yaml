@@ -1,18 +1,12 @@
-version: '3.1'
-
 services:
-  rag-pg-server:
-    image: postgres:18
-    container_name: rag-pg-server
-    environment:
-      - POSTGRES_USER = harri
-      - POSTGRES_PASSWORD = harri
-      - POSTGRES_DB =rag-db
+  redis:
+    image: redis:latest
+    container_name: rag-agent-docker-redis
     ports:
-      - '5432:5432'
+      - '6379:6379'
     volumes:
-      - rag-pg-data:/var/lib/postgresql/data
-    restart: unless-stopped
+      - rag-agent-docker-volume:/data
 
 volumes:
-  rag-pg-data:
+  rag-agent-docker-volume:
+    name: rag-agent-docker-volume
