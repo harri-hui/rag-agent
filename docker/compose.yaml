@@ -1,0 +1,74 @@
+# 固定 Docker Compose 项目名称。
+name: rag-agent
+
+# services 表示需要由 Docker Compose 管理的服务。
+services:
+  # 后续可以通过 docker compose exec postgres ... 进入这个服务。
+  postgres:
+    # 使用 PostgreSQL 17 官方镜像。
+    image: postgres:17
+
+    container_name: rag-agent-postgres
+
+    # 容器异常退出或者 Docker 重启后，自动重新启动 PostgreSQL。
+    restart: unless-stopped
+
+    # environment 用来设置 PostgreSQL 容器初始化时需要的环境变量。
+    environment:
+      # 初始化时创建的 PostgreSQL 用户。
+      POSTGRES_USER: rag_agent
+
+      # 初始化用户的密码。
+      # 这个密码仅用于本地学习环境，不应该直接用于生产环境。
+      POSTGRES_PASSWORD: rag_agent_dev
+
+      # 容器第一次启动时自动创建的数据库名称。
+      POSTGRES_DB: rag_agent
+
+    ports:
+      - '5432:5432'
+
+    # volumes 用于持久化 PostgreSQL 数据。
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+    # healthcheck 用于判断 PostgreSQL 是否真正可以接收连接。
+    healthcheck:
+      # pg_isready 是 PostgreSQL 官方提供的连接状态检查工具。
+      # 两个美元符号用于避免 Compose 提前解析容器内的环境变量。
+      test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
+
+      # 每隔 5 秒检查一次。
+      interval: 5s
+
+      # 单次检查超过 5 秒就视为失败。
+      timeout: 5s
+
+      # 连续失败 10 次后，将容器标记为 unhealthy。
+      retries: 10
+
+      # 容器启动后的前 10 秒作为初始化缓冲期。
+      start_period: 10s
+
+  # 后续可以通过 docker compose exec redis redis-cli 进入客户端。
+  redis:
+    # 使用 Redis 8 官方镜像，同样固定大版本。
+    image: redis:8
+
+    # 固定容器名称，方便直接用 docker logs / docker exec 操作。
+    container_name: rag-agent-redis
+
+    # 容器异常退出或者 Docker 重启后，自动重新启动 Redis，和 postgres 保持一致。
+    restart: unless-stopped
+
+    ports:
+      - '6379:6379'
+
+    # volumes 用于持久化 Redis 数据。
+    volumes:
+      - rag-agent-redis-data:/data
+
+# 声明由 Docker Compose 管理的数据卷。
+volumes:
+  postgres-data:
+  rag-agent-redis-data:
