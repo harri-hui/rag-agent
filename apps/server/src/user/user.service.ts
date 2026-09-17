@@ -1,5 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { RedisService } from '../common/redis/redis.service';
+import { InjectRepository } from '@nestjs/typeorm';
+import { UserEntity } from './entities/user.entity';
+import { Repository } from 'typeorm';
 
 interface UserProfile {
   name: string;
@@ -17,7 +20,11 @@ const USER_CACHE_TTL_SECONDS = 60;
 export class UserService {
   private readonly logger = new Logger(UserService.name);
 
-  constructor(private readonly redisService: RedisService) {}
+  constructor(
+    private readonly redisService: RedisService,
+    @InjectRepository(UserEntity)
+    private readonly userRePository: Repository<UserEntity>,
+  ) {}
 
   // 暂时模拟数据库中的用户数据
   private user: UserProfile = {
@@ -70,5 +77,17 @@ export class UserService {
       ...this.user,
       cacheDeleted: deletedCount > 0,
     };
+  }
+
+  async getUserFromDatabase() {
+    const user = await this.userRePository.findOneBy({
+      email: 'student@example.com',
+    });
+
+    if (!user) {
+      throw new NotFoundException('用户不存在');
+    }
+
+    return user;
   }
 }

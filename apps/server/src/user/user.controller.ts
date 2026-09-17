@@ -24,4 +24,9 @@ export class UserController {
 
     return this.userService.getUser();
   }
+
+  @Get('database')
+  getUserFromDatabase() {
+    return this.userService.getUserFromDatabase();
+  }
 }
