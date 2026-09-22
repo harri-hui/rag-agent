@@ -3,6 +3,7 @@ import { RedisService } from '../common/redis/redis.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { UserEntity } from './entities/user.entity';
 import { Repository } from 'typeorm';
+import type { CreateUserDto } from './dto/create-user.dto';
 
 interface UserProfile {
   name: string;
@@ -23,7 +24,7 @@ export class UserService {
   constructor(
     private readonly redisService: RedisService,
     @InjectRepository(UserEntity)
-    private readonly userRePository: Repository<UserEntity>,
+    private readonly userRepository: Repository<UserEntity>,
   ) {}
 
   // 暂时模拟数据库中的用户数据
@@ -80,7 +81,7 @@ export class UserService {
   }
 
   async getUserFromDatabase() {
-    const user = await this.userRePository.findOneBy({
+    const user = await this.userRepository.findOneBy({
       email: 'student@example.com',
     });
 
@@ -89,5 +90,15 @@ export class UserService {
     }
 
     return user;
+  }
+
+  async createUser(dto: CreateUserDto): Promise<UserEntity> {
+    const user = this.userRepository.create({
+      email: dto.email,
+      name: dto.name,
+      gender: dto.gender ?? null,
+    });
+
+    return this.userRepository.save(user);
   }
 }
