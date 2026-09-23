@@ -1,10 +1,18 @@
-import { Body, Controller, Get, Logger, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Logger,
+  Param,
+  ParseIntPipe,
+  Post,
+} from '@nestjs/common';
 import { UserService } from './user.service';
 import type { UserProfileResponse } from './user.service';
 import { ConfigService } from '@nestjs/config';
 import { CreateUserDto } from './dto/create-user.dto';
 
-@Controller('user')
+@Controller('users')
 export class UserController {
   private readonly logger = new Logger(UserController.name);
 
@@ -13,7 +21,7 @@ export class UserController {
     private readonly configService: ConfigService,
   ) {}
 
-  @Get()
+  @Get('cached-profile')
   async getUser(): Promise<UserProfileResponse> {
     this.logger.log(
       {
@@ -26,13 +34,13 @@ export class UserController {
     return this.userService.getUser();
   }
 
-  @Get('database')
-  getUserFromDatabase() {
-    return this.userService.getUserFromDatabase();
-  }
-
-  @Post('database')
+  @Post()
   createUser(@Body() dto: CreateUserDto) {
     return this.userService.createUser(dto);
+  }
+
+  @Get(':id')
+  findUserById(@Param('id', ParseIntPipe) id: number) {
+    return this.userService.findUserById(id);
   }
 }

@@ -1,9 +1,22 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { RedisService } from '../common/redis/redis.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { UserEntity } from './entities/user.entity';
-import { Repository } from 'typeorm';
+import { QueryFailedError, Repository } from 'typeorm';
 import type { CreateUserDto } from './dto/create-user.dto';
+
+interface PostgresDriverError extends Error {
+  code?: string;
+  constraint?: string;
+}
+
+const POSTGRES_UNIQUE_VIOLATION = '23505';
+const USER_EMAIL_UNIQUE_CONSTRAINT = 'uq_users_email';
 
 interface UserProfile {
   name: string;
@@ -80,18 +93,6 @@ export class UserService {
     };
   }
 
-  async getUserFromDatabase() {
-    const user = await this.userRepository.findOneBy({
-      email: 'student@example.com',
-    });
-
-    if (!user) {
-      throw new NotFoundException('用户不存在');
-    }
-
-    return user;
-  }
-
   async createUser(dto: CreateUserDto): Promise<UserEntity> {
     const user = this.userRepository.create({
       email: dto.email,
@@ -99,6 +100,30 @@ export class UserService {
       gender: dto.gender ?? null,
     });
 
-    return this.userRepository.save(user);
+    try {
+      return await this.userRepository.save(user);
+    } catch (error: unknown) {
+      if (error instanceof QueryFailedError) {
+        const driverError = error.driverError as PostgresDriverError;
+
+        if (
+          driverError.code === POSTGRES_UNIQUE_VIOLATION &&
+          driverError.constraint === USER_EMAIL_UNIQUE_CONSTRAINT
+        ) {
+          throw new ConflictException('邮箱已被占用');
+        }
+      }
+      throw error;
+    }
+  }
+
+  async findUserById(id: number): Promise<UserEntity> {
+    const user = await this.userRepository.findOneBy({ id });
+
+    if (!user) {
+      throw new NotFoundException(`用户 ${id} 不存在`);
+    }
+
+    return user;
   }
 }

@@ -61,7 +61,8 @@ export class AllExceptionFilter implements ExceptionFilter {
     }
 
     if (exception instanceof Error) {
-      return exception.message;
+      return 'Internal Server Error';
+      // return exception.message;
     }
 
     return 'Internal Server Error';
