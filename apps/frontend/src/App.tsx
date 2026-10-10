@@ -10,7 +10,7 @@ function App() {
   const { data: userInfo } = useQuery({
     queryKey: ['userInfo'],
     queryFn: async () => {
-      const res = await fetch('/api/user');
+      const res = await fetch('/api/users/cached-profile');
       return res.json();
     },
   });

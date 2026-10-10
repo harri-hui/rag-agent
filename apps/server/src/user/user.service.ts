@@ -9,6 +9,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { UserEntity } from './entities/user.entity';
 import { QueryFailedError, Repository } from 'typeorm';
 import type { CreateUserDto } from './dto/create-user.dto';
+import type { FindOptionsOrder } from 'typeorm';
+import type { QueryUserDto } from './dto/query-user.dto';
 
 interface PostgresDriverError extends Error {
   code?: string;
@@ -36,6 +38,7 @@ export class UserService {
 
   constructor(
     private readonly redisService: RedisService,
+
     @InjectRepository(UserEntity)
     private readonly userRepository: Repository<UserEntity>,
   ) {}
@@ -125,5 +128,27 @@ export class UserService {
     }
 
     return user;
+  }
+
+  async findUsers(query: QueryUserDto) {
+    const { page, limit, sortBy, sortOrder } = query;
+
+    const [items, total] = await this.userRepository.findAndCount({
+      skip: (page - 1) * limit,
+      take: limit,
+      order: {
+        [sortBy]: sortOrder as FindOptionsOrder<UserEntity>,
+      },
+    });
+
+    return {
+      items,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
   }
 }

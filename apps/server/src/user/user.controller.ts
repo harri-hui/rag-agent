@@ -11,6 +11,8 @@ import { UserService } from './user.service';
 import type { UserProfileResponse } from './user.service';
 import { ConfigService } from '@nestjs/config';
 import { CreateUserDto } from './dto/create-user.dto';
+import { Query } from '@nestjs/common';
+import { QueryUserDto } from './dto/query-user.dto';
 
 @Controller('users')
 export class UserController {
@@ -37,6 +39,11 @@ export class UserController {
   @Post()
   createUser(@Body() dto: CreateUserDto) {
     return this.userService.createUser(dto);
+  }
+
+  @Get()
+  findUsers(@Query() query: QueryUserDto) {
+    return this.userService.findUsers(query);
   }
 
   @Get(':id')
