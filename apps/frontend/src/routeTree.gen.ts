@@ -14,6 +14,7 @@ import { Route as KnowledgeIndexRouteImport } from './routes/knowledge/index';
 import { Route as KnowledgeDocumentIdRouteImport } from './routes/knowledge/$documentId';
 import { Route as RequestsIndexRouteImport } from './routes/requests/index';
 import { Route as SearchIndexRouteImport } from './routes/search/index';
+import { Route as TestIndexRouteImport } from './routes/test/index';
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -40,6 +41,11 @@ const SearchIndexRoute = SearchIndexRouteImport.update({
   path: '/search/',
   getParentRoute: () => rootRouteImport,
 } as any);
+const TestIndexRoute = TestIndexRouteImport.update({
+  id: '/test/',
+  path: '/test/',
+  getParentRoute: () => rootRouteImport,
+} as any);
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute;
@@ -47,6 +53,7 @@ export interface FileRoutesByFullPath {
   '/knowledge/': typeof KnowledgeIndexRoute;
   '/requests/': typeof RequestsIndexRoute;
   '/search/': typeof SearchIndexRoute;
+  '/test/': typeof TestIndexRoute;
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute;
@@ -54,6 +61,7 @@ export interface FileRoutesByTo {
   '/knowledge': typeof KnowledgeIndexRoute;
   '/requests': typeof RequestsIndexRoute;
   '/search': typeof SearchIndexRoute;
+  '/test': typeof TestIndexRoute;
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport;
@@ -62,20 +70,33 @@ export interface FileRoutesById {
   '/knowledge/': typeof KnowledgeIndexRoute;
   '/requests/': typeof RequestsIndexRoute;
   '/search/': typeof SearchIndexRoute;
+  '/test/': typeof TestIndexRoute;
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath;
   fullPaths:
-    '/' | '/knowledge/$documentId' | '/knowledge/' | '/requests/' | '/search/';
+    | '/'
+    | '/knowledge/$documentId'
+    | '/knowledge/'
+    | '/requests/'
+    | '/search/'
+    | '/test/';
   fileRoutesByTo: FileRoutesByTo;
-  to: '/' | '/knowledge/$documentId' | '/knowledge' | '/requests' | '/search';
+  to:
+    | '/'
+    | '/knowledge/$documentId'
+    | '/knowledge'
+    | '/requests'
+    | '/search'
+    | '/test';
   id:
     | '__root__'
     | '/'
     | '/knowledge/$documentId'
     | '/knowledge/'
     | '/requests/'
-    | '/search/';
+    | '/search/'
+    | '/test/';
   fileRoutesById: FileRoutesById;
 }
 export interface RootRouteChildren {
@@ -84,6 +105,7 @@ export interface RootRouteChildren {
   KnowledgeIndexRoute: typeof KnowledgeIndexRoute;
   RequestsIndexRoute: typeof RequestsIndexRoute;
   SearchIndexRoute: typeof SearchIndexRoute;
+  TestIndexRoute: typeof TestIndexRoute;
 }
 
 declare module '@tanstack/react-router' {
@@ -123,6 +145,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SearchIndexRouteImport;
       parentRoute: typeof rootRouteImport;
     };
+    '/test/': {
+      id: '/test/';
+      path: '/test';
+      fullPath: '/test/';
+      preLoaderRoute: typeof TestIndexRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
   }
 }
 
@@ -132,6 +161,7 @@ const rootRouteChildren: RootRouteChildren = {
   KnowledgeIndexRoute: KnowledgeIndexRoute,
   RequestsIndexRoute: RequestsIndexRoute,
   SearchIndexRoute: SearchIndexRoute,
+  TestIndexRoute: TestIndexRoute,
 };
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
