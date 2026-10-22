@@ -5,6 +5,7 @@ import reactRefresh from 'eslint-plugin-react-refresh';
 import { defineConfig } from 'eslint/config';
 
 export default defineConfig([
+  { ignores: ['src/routeTree.gen.ts'] },
   ...baseConfig,
   {
     files: ['**/*.{ts,tsx}'],
