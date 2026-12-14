@@ -1,0 +1,44 @@
+# 版本控制与本地编辑器 / 系统文件
+.git
+.gitignore
+.vscode
+.idea
+.DS_Store
+
+# 依赖目录与缓存（必须在容器内按 Linux 环境重新安装）
+node_modules
+**/node_modules
+.pnpm-store
+
+# 构建产物与测试报告（避免把宿主机旧产物带入镜像）
+**/dist
+**/dist-ssr
+**/build
+**/coverage
+**/tsconfig*.tsbuildinfo
+
+# 本地密钥与环境变量文件（默认全部拦截，仅精准放行前端公开的默认配置）
+.env
+.env.*
+**/.env
+**/.env.*
+!apps/frontend/.env
+!apps/frontend/.env.production
+*.local
+**/*.local
+
+# 日志与临时文件
+logs
+*.log
+**/*.log
+.temp
+.tmp
+
+# 文档、Git Hooks 与非构建文件（减少上下文体积并避免无关改动破坏缓存）
+docs
+AGENTS.md
+README.md
+**/README.md
+lefthook.yml
+commitlint.config.mjs
+docker/compose*.yaml
