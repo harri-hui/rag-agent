@@ -1,0 +1,68 @@
+server {
+    # 非 root Nginx 容器（nginx-unprivileged）无权绑定 80 等特权端口，固定监听 8080，由宿主机映射对外端口
+    listen 8080;
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+
+    # 隐藏响应头中的 Nginx 版本号，减少信息暴露
+    server_tokens off;
+
+    # 开启 gzip 压缩，减小文本类静态资源传输体积
+    gzip on;
+    gzip_vary on;
+    gzip_min_length 1024;
+    gzip_types text/plain text/css application/javascript application/json image/svg+xml;
+
+    # 容器健康检查探针（关闭日志避免探测请求刷满访问日志）
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    # Vite 构建产物自带内容 hash，可做 1 年强缓存；文件缺失直接返回 404，避免回退成 HTML
+    location /assets/ {
+        expires 1y;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        try_files $uri =404;
+    }
+
+    # index.html 文件名固定，必须禁用缓存，确保发版后浏览器能立刻获取最新资源入口
+    # 无论是直接访问 /、/index.html 还是 SPA 路由内部重定向，最终都会命中此规则
+    location = /index.html {
+        add_header Cache-Control "no-cache, no-store, must-revalidate";
+    }
+
+    # 静态演示资源目录，缺失时直接返回 404，不能回退到 index.html
+    location /demo/ {
+        try_files $uri =404;
+    }
+
+    # 反向代理后端 API：
+    # 1. proxy_pass 末尾带 "/" 会剥离 /api/ 前缀，与 vite.config.ts 开发代理行为保持一致
+    # 2. ${API_UPSTREAM} 在容器启动时由官方 Nginx 模板机制注入，实现“一次构建，多环境通用”
+    location /api/ {
+        proxy_pass http://${API_UPSTREAM}/;
+        proxy_http_version 1.1;
+
+        # 透传原始请求域名与客户端 IP
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # 流式 / SSE 专项调优：关闭代理缓冲与缓存，确保模型响应逐块实时到达浏览器
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_cache off;
+        chunked_transfer_encoding on;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+    }
+
+    # SPA 前端路由回退（刷新 /knowledge、/search 等子路径时统一交给 index.html 处理）
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}
