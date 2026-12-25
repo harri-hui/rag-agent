@@ -29,7 +29,7 @@ export default function KnowledgePage() {
     <div className="page-enter">
       <PageHeading
         number="01"
-        title="知识库"
+        title="知识库1"
         description="浏览文档、检查内容，为每一次检索准备好上下文。"
         action={
           <Link to="/search" className="button primary">

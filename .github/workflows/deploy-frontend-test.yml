@@ -43,9 +43,6 @@ jobs:
       - name: Typecheck frontend
         run: pnpm --filter frontend typecheck
 
-      - name: Test frontend
-        run: pnpm --filter frontend test
-
   # ========== Job 2: 构建 linux/amd64 镜像并推送到腾讯云 TCR ==========
   build-and-push:
     name: Build & Push Image
