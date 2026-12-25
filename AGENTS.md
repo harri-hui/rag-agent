@@ -12,13 +12,13 @@
 
 从仓库根目录执行命令。Node.js 和 pnpm 版本以 [`.mise.toml`](.mise.toml) 为准。使用 pnpm workspace，首次安装运行 `pnpm install --frozen-lockfile`。
 
-| 目的                      | 命令                                          |
-| ------------------------- | --------------------------------------------- |
-| 仅运行前端，默认端口 5173 | `pnpm --filter frontend dev`                  |
-| 启动 PostgreSQL 和 Redis  | `docker compose -f docker/compose.yaml up -d` |
-| 查看依赖服务状态          | `docker compose -f docker/compose.yaml ps`    |
-| 仅运行后端，使用本地配置  | `pnpm --filter server start:dev`              |
-| 同时运行前后端            | `pnpm start`                                  |
+| 目的                      | 命令                                                |
+| ------------------------- | --------------------------------------------------- |
+| 仅运行前端，默认端口 5173 | `pnpm --filter frontend dev`                        |
+| 启动 PostgreSQL 和 Redis  | `docker compose -f docker/compose.local.yaml up -d` |
+| 查看依赖服务状态          | `docker compose -f docker/compose.local.yaml ps`    |
+| 仅运行后端，使用本地配置  | `pnpm --filter server start:dev`                    |
+| 同时运行前后端            | `pnpm start`                                        |
 
 前端知识库和检索页可独立运行。后端启动依赖 PostgreSQL 和 Redis。先在 `apps/server/.env.local` 配置 `DB_HOST`、`DB_PORT`、`DB_USERNAME`、`DB_PASSWORD`、`DB_DATABASE`、`REDIS_HOST` 和 `REDIS_PORT`。新数据库还需执行迁移。仅模型对话需要 Ollama 和 [ChatModule](apps/server/src/chat/chat.module.ts) 指定的模型。
 
@@ -52,7 +52,7 @@
   ```
 
 - 仓库中的部分 `.env` 文件已纳入版本控制。真实凭据放在被忽略的本地配置或部署环境中。不要把密钥放入 `VITE_*`、日志或示例。注意请求 URL 可能含用户提问。
-- [Compose](docker/compose.yaml) 目前只提供本地数据库和缓存。生产部署需单独配置前后端、依赖地址和凭据。避免将数据库和 Redis 端口直接暴露到公网。
+- [本地 Compose](docker/compose.local.yaml) 目前只提供本地数据库和缓存；[生产 Compose](docker/compose.prod.yaml) 与 [环境示例](docker/.env.prod.example) 用于前端生产容器编排（后端与数据库后续接入）。生产部署需单独配置依赖地址和凭据，避免将数据库和 Redis 端口直接暴露到公网。
 - Vite 开发代理会移除 `/api` 前缀并转发到 `localhost:3000`。生产环境需配置等效代理或构建时设置 `VITE_API_BASE_URL`。代理应及时转发流式数据，SPA 路由回退到 `index.html` 时排除 API 和静态资源。
 - 发布前核对后端构建入口和环境。当前产物是 `dist/src/main.js`，`start:prod` 指向 `dist/main`。应用未设置 `APP_ENV` 时默认读取测试配置。修复后同步更新本条。
 

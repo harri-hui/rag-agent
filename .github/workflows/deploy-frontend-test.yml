@@ -1,0 +1,209 @@
+name: Deploy Frontend (Test)
+
+# 复刻企业测试服流程：代码推到 GitHub 后，在 Actions 页面选择任意分支手动触发构建并部署到测试服
+on:
+  workflow_dispatch:
+
+# 最小权限原则：仅授予读取仓库代码权限
+permissions:
+  contents: read
+
+# 并发控制：同一时间只允许一个测试服发布任务运行，新触发的任务排队等待，避免互相覆盖
+concurrency:
+  group: deploy-frontend-test
+  cancel-in-progress: false
+
+jobs:
+  # ========== Job 1: 质量门禁（检查失败直接终止，坏代码绝不打镜像上线） ==========
+  ci:
+    name: CI Quality Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          # 与根目录 .mise.toml 保持一致
+          version: '11.28.7'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile --filter frontend...
+
+      - name: Lint frontend
+        run: pnpm --filter frontend lint
+
+      - name: Typecheck frontend
+        run: pnpm --filter frontend typecheck
+
+      - name: Test frontend
+        run: pnpm --filter frontend test
+
+  # ========== Job 2: 构建 linux/amd64 镜像并推送到腾讯云 TCR ==========
+  build-and-push:
+    name: Build & Push Image
+    needs: ci
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate immutable image tag
+        id: meta
+        run: |
+          # 使用 test- 加 Git 短 SHA 作为不可变标签，便于追溯和精确回滚
+          SHORT_SHA="${GITHUB_SHA::7}"
+          echo "image_tag=test-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Tencent Cloud TCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ vars.TCR_REGISTRY }}
+          username: ${{ secrets.TCR_USERNAME }}
+          password: ${{ secrets.TCR_PASSWORD }}
+
+      - name: Build and push frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/frontend/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ vars.TCR_REGISTRY }}/${{ vars.TCR_FRONTEND_IMAGE }}:${{ steps.meta.outputs.image_tag }}
+            ${{ vars.TCR_REGISTRY }}/${{ vars.TCR_FRONTEND_IMAGE }}:test-latest
+          # 复用 GitHub Actions 缓存加速重复构建（尤其是 pnpm fetch 层）
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ========== Job 3: 通过原生 OpenSSH 自动发布到测试服 + 健康检查 + 失败自动回滚 ==========
+  deploy:
+    name: Deploy to Test Server
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    env:
+      SERVER_HOST: ${{ secrets.SERVER_HOST }}
+      SERVER_USER: ${{ secrets.SERVER_USER }}
+      SERVER_SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+      TCR_REGISTRY: ${{ vars.TCR_REGISTRY }}
+      TCR_USERNAME: ${{ secrets.TCR_USERNAME }}
+      TCR_PASSWORD: ${{ secrets.TCR_PASSWORD }}
+      FULL_IMAGE: ${{ vars.TCR_REGISTRY }}/${{ vars.TCR_FRONTEND_IMAGE }}
+      IMAGE_TAG: ${{ needs.build-and-push.outputs.image_tag }}
+      DEPLOY_DIR: /opt/rag-agent-test
+    steps:
+      - name: Checkout compose file
+        uses: actions/checkout@v4
+
+      - name: Configure SSH
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          # 确保私钥末尾有换行符，并设置严格权限 600（SSH 强制要求）
+          printf '%s\n' "$SERVER_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$SERVER_HOST" >> ~/.ssh/known_hosts
+
+      - name: Login to TCR on remote server
+        run: |
+          # 通过加密 SSH stdin 传入密码，避免密码出现在进程参数或日志中
+          printf '%s' "$TCR_PASSWORD" | ssh -i ~/.ssh/deploy_key "${SERVER_USER}@${SERVER_HOST}" \
+            "docker login '${TCR_REGISTRY}' --username '${TCR_USERNAME}' --password-stdin"
+
+      - name: Sync compose.prod.yaml to test server
+        run: |
+          ssh -i ~/.ssh/deploy_key "${SERVER_USER}@${SERVER_HOST}" "mkdir -p '${DEPLOY_DIR}'"
+          scp -i ~/.ssh/deploy_key docker/compose.prod.yaml \
+            "${SERVER_USER}@${SERVER_HOST}:${DEPLOY_DIR}/compose.prod.yaml"
+
+      - name: Deploy with healthcheck and auto-rollback
+        run: |
+          ssh -i ~/.ssh/deploy_key "${SERVER_USER}@${SERVER_HOST}" \
+            "bash -s -- '${DEPLOY_DIR}' '${FULL_IMAGE}' '${IMAGE_TAG}'" <<'REMOTE_SCRIPT'
+          set -euo pipefail
+
+          DEPLOY_DIR="$1"
+          NEW_IMAGE="$2"
+          NEW_TAG="$3"
+
+          cd "$DEPLOY_DIR"
+
+          if [ ! -f .env ]; then
+            echo "错误: 缺少 ${DEPLOY_DIR}/.env 配置文件"
+            exit 1
+          fi
+
+          # 读取当前环境配置与旧版本标签（用于失败自动回滚）
+          get_env() {
+            grep -E "^$1=" .env | tail -n1 | cut -d '=' -f2- || true
+          }
+
+          set_env() {
+            local key="$1"
+            local value="$2"
+            if grep -qE "^${key}=" .env; then
+              # 使用 | 作为 sed 分隔符，避免镜像地址里的 / 冲突
+              sed -i "s|^${key}=.*|${key}=${value}|" .env
+            else
+              printf '\n%s=%s\n' "$key" "$value" >> .env
+            fi
+          }
+
+          PREV_TAG="$(get_env FRONTEND_TAG)"
+          PROJECT_NAME="$(get_env COMPOSE_PROJECT_NAME)"
+          HTTP_PORT="$(get_env FRONTEND_HTTP_PORT)"
+          PROJECT_NAME="${PROJECT_NAME:-rag-agent-test}"
+          HTTP_PORT="${HTTP_PORT:-8081}"
+          CONTAINER_NAME="${PROJECT_NAME}-frontend"
+
+          echo "准备发布: ${NEW_IMAGE}:${NEW_TAG} (当前版本: ${PREV_TAG:-none})"
+
+          set_env FRONTEND_IMAGE "$NEW_IMAGE"
+          set_env FRONTEND_TAG "$NEW_TAG"
+
+          docker compose -f compose.prod.yaml pull frontend
+          docker compose -f compose.prod.yaml up -d frontend
+
+          # 轮询健康检查（最多 15 * 3s = 45s）
+          HEALTHY=0
+          for i in $(seq 1 15); do
+            STATUS="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$CONTAINER_NAME" 2>/dev/null || true)"
+            if [ "$STATUS" = "healthy" ] && curl -fsS "http://127.0.0.1:${HTTP_PORT}/healthz" >/dev/null 2>&1; then
+              echo "健康检查通过（第 ${i} 次探测），当前状态: ${STATUS}"
+              HEALTHY=1
+              break
+            fi
+            echo "等待容器就绪（${i}/15），当前状态: ${STATUS:-unknown}"
+            sleep 3
+          done
+
+          if [ "$HEALTHY" -ne 1 ]; then
+            echo "发布失败: 健康检查未在 45s 内通过，打印最近 50 行日志："
+            docker logs --tail 50 "$CONTAINER_NAME" || true
+
+            if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "init" ] && [ "$PREV_TAG" != "$NEW_TAG" ]; then
+              echo "自动回滚到上一个版本: ${PREV_TAG}"
+              set_env FRONTEND_TAG "$PREV_TAG"
+              docker compose -f compose.prod.yaml up -d frontend
+            else
+              echo "无可用的历史版本可回滚"
+            fi
+            exit 1
+          fi
+
+          # 清理悬空旧镜像，保护 40GB 系统盘
+          docker image prune -f
+          echo "测试服发布成功: ${NEW_IMAGE}:${NEW_TAG}"
+          REMOTE_SCRIPT
