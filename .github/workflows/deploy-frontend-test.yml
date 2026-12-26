@@ -90,6 +90,8 @@ jobs:
     name: Deploy to Test Server
     needs: build-and-push
     runs-on: ubuntu-latest
+    # 绑定 GitHub Environment "test"：自动注入测试服专属变量（不写 url 以免公开仓库暴露服务器 IP）
+    environment: test
     env:
       SERVER_HOST: ${{ secrets.SERVER_HOST }}
       SERVER_USER: ${{ secrets.SERVER_USER }}
@@ -99,7 +101,10 @@ jobs:
       TCR_PASSWORD: ${{ secrets.TCR_PASSWORD }}
       FULL_IMAGE: ${{ vars.TCR_REGISTRY }}/${{ vars.TCR_FRONTEND_IMAGE }}
       IMAGE_TAG: ${{ needs.build-and-push.outputs.image_tag }}
-      DEPLOY_DIR: /opt/rag-agent-test
+      DEPLOY_DIR: ${{ vars.DEPLOY_DIR }}
+      COMPOSE_PROJECT_NAME: ${{ vars.COMPOSE_PROJECT_NAME }}
+      FRONTEND_HTTP_PORT: ${{ vars.FRONTEND_HTTP_PORT }}
+      API_UPSTREAM: ${{ vars.API_UPSTREAM }}
     steps:
       - name: Checkout compose file
         uses: actions/checkout@v4
@@ -111,7 +116,7 @@ jobs:
           # 确保私钥末尾有换行符，并设置严格权限 600（SSH 强制要求）
           printf '%s\n' "$SERVER_SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H "$SERVER_HOST" >> ~/.ssh/known_hosts
+          ssh-keyscan -H "$SERVER_HOST" >> ~/.ssh/known_hosts 2>/dev/null
 
       - name: Login to TCR on remote server
         run: |
@@ -128,25 +133,33 @@ jobs:
       - name: Deploy with healthcheck and auto-rollback
         run: |
           ssh -i ~/.ssh/deploy_key "${SERVER_USER}@${SERVER_HOST}" \
-            "bash -s -- '${DEPLOY_DIR}' '${FULL_IMAGE}' '${IMAGE_TAG}'" <<'REMOTE_SCRIPT'
+            "bash -s -- '${DEPLOY_DIR}' '${FULL_IMAGE}' '${IMAGE_TAG}' '${COMPOSE_PROJECT_NAME}' '${FRONTEND_HTTP_PORT}' '${API_UPSTREAM}'" <<'REMOTE_SCRIPT'
           set -euo pipefail
 
           DEPLOY_DIR="$1"
           NEW_IMAGE="$2"
           NEW_TAG="$3"
+          PROJECT_NAME="$4"
+          HTTP_PORT="$5"
+          API_UPSTREAM="$6"
 
+          for var_name in DEPLOY_DIR NEW_IMAGE NEW_TAG PROJECT_NAME HTTP_PORT API_UPSTREAM; do
+            if [ -z "${!var_name}" ]; then
+              echo "错误: 环境变量 ${var_name} 为空，请检查 GitHub Environment 'test' 配置"
+              exit 1
+            fi
+          done
+
+          mkdir -p "$DEPLOY_DIR"
           cd "$DEPLOY_DIR"
-
-          if [ ! -f .env ]; then
-            echo "错误: 缺少 ${DEPLOY_DIR}/.env 配置文件"
-            exit 1
-          fi
+          touch .env
 
           # 读取当前环境配置与旧版本标签（用于失败自动回滚）
           get_env() {
             grep -E "^$1=" .env | tail -n1 | cut -d '=' -f2- || true
           }
 
+          # 仅更新指定的 key，保留 .env 中其他字段（方便后续后端变量共用同一份 .env）
           set_env() {
             local key="$1"
             local value="$2"
@@ -154,21 +167,20 @@ jobs:
               # 使用 | 作为 sed 分隔符，避免镜像地址里的 / 冲突
               sed -i "s|^${key}=.*|${key}=${value}|" .env
             else
-              printf '\n%s=%s\n' "$key" "$value" >> .env
+              printf '%s=%s\n' "$key" "$value" >> .env
             fi
           }
 
           PREV_TAG="$(get_env FRONTEND_TAG)"
-          PROJECT_NAME="$(get_env COMPOSE_PROJECT_NAME)"
-          HTTP_PORT="$(get_env FRONTEND_HTTP_PORT)"
-          PROJECT_NAME="${PROJECT_NAME:-rag-agent-test}"
-          HTTP_PORT="${HTTP_PORT:-8081}"
           CONTAINER_NAME="${PROJECT_NAME}-frontend"
 
           echo "准备发布: ${NEW_IMAGE}:${NEW_TAG} (当前版本: ${PREV_TAG:-none})"
 
+          set_env COMPOSE_PROJECT_NAME "$PROJECT_NAME"
           set_env FRONTEND_IMAGE "$NEW_IMAGE"
           set_env FRONTEND_TAG "$NEW_TAG"
+          set_env FRONTEND_HTTP_PORT "$HTTP_PORT"
+          set_env API_UPSTREAM "$API_UPSTREAM"
 
           docker compose -f compose.prod.yaml pull frontend
           docker compose -f compose.prod.yaml up -d frontend

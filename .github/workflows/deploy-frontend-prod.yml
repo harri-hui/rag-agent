@@ -1,0 +1,265 @@
+name: Deploy Frontend (Prod)
+
+# 复刻企业生产服流程：推送语义化版本 Tag（如 v0.1.0）自动构建并推送镜像 → 可选群通知 → 等待负责人审批 → 发布到生产
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+# 最小权限原则：仅授予读取仓库代码权限
+permissions:
+  contents: read
+
+# 并发控制：同一时间只允许一个生产发布任务运行，新触发的任务排队等待
+concurrency:
+  group: deploy-frontend-prod
+  cancel-in-progress: false
+
+jobs:
+  # ========== Job 1: 质量门禁（检查失败直接终止，坏代码绝不打生产镜像） ==========
+  ci:
+    name: CI Quality Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          # 与根目录 .mise.toml 保持一致
+          version: '11.28.7'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile --filter frontend...
+
+      - name: Lint frontend
+        run: pnpm --filter frontend lint
+
+      - name: Typecheck frontend
+        run: pnpm --filter frontend typecheck
+
+  # ========== Job 2: 使用语义化 Tag 构建并推送生产镜像，成功后可选通知群审批 ==========
+  build-and-push:
+    name: Build & Push Image
+    needs: ci
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ github.ref_name }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Tencent Cloud TCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ vars.TCR_REGISTRY }}
+          username: ${{ secrets.TCR_USERNAME }}
+          password: ${{ secrets.TCR_PASSWORD }}
+
+      - name: Build and push frontend production image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/frontend/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ vars.TCR_REGISTRY }}/${{ vars.TCR_FRONTEND_IMAGE }}:${{ github.ref_name }}
+            ${{ vars.TCR_REGISTRY }}/${{ vars.TCR_FRONTEND_IMAGE }}:latest
+          # 复用 GitHub Actions 缓存加速构建
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Notify WeCom for approval (optional)
+        env:
+          WECOM_WEBHOOK_URL: ${{ secrets.WECOM_WEBHOOK_URL }}
+          IMAGE_TAG: ${{ github.ref_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$WECOM_WEBHOOK_URL" ]; then
+            echo "未配置 WECOM_WEBHOOK_URL，跳过企业微信审批通知"
+            exit 0
+          fi
+
+          CONTENT=$(cat <<EOF
+          ### 前端生产镜像构建完成，待审批发布
+          > 版本 Tag：**${IMAGE_TAG}**
+          > 仓库：${GITHUB_REPOSITORY}
+          > 触发人：${GITHUB_ACTOR}
+          > 操作：[前往 GitHub Actions 审批发布](${RUN_URL})
+          EOF
+          )
+
+          PAYLOAD="$(jq -n --arg content "$CONTENT" '{msgtype: "markdown", markdown: {content: $content}}')"
+          curl -fsS -H 'Content-Type: application/json' -d "$PAYLOAD" "$WECOM_WEBHOOK_URL"
+
+  # ========== Job 3: 等待 prod 环境审批后，通过原生 OpenSSH 自动发布 + 健康验收 + 失败自动回滚 ==========
+  deploy-prod:
+    name: Deploy to Production
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    # 绑定 GitHub Environment "prod"：触发 Required reviewers 审批与 v*.*.* Tag 保护规则
+    # 不写 environment.url，避免在公开仓库页面暴露服务器 IP
+    environment: prod
+    env:
+      SERVER_HOST: ${{ secrets.SERVER_HOST }}
+      SERVER_USER: ${{ secrets.SERVER_USER }}
+      SERVER_SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+      TCR_REGISTRY: ${{ vars.TCR_REGISTRY }}
+      TCR_USERNAME: ${{ secrets.TCR_USERNAME }}
+      TCR_PASSWORD: ${{ secrets.TCR_PASSWORD }}
+      FULL_IMAGE: ${{ vars.TCR_REGISTRY }}/${{ vars.TCR_FRONTEND_IMAGE }}
+      IMAGE_TAG: ${{ needs.build-and-push.outputs.image_tag }}
+      DEPLOY_DIR: ${{ vars.DEPLOY_DIR }}
+      COMPOSE_PROJECT_NAME: ${{ vars.COMPOSE_PROJECT_NAME }}
+      FRONTEND_HTTP_PORT: ${{ vars.FRONTEND_HTTP_PORT }}
+      API_UPSTREAM: ${{ vars.API_UPSTREAM }}
+    steps:
+      - name: Checkout compose file
+        uses: actions/checkout@v4
+
+      - name: Configure SSH
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$SERVER_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$SERVER_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Login to TCR on remote server
+        run: |
+          printf '%s' "$TCR_PASSWORD" | ssh -i ~/.ssh/deploy_key "${SERVER_USER}@${SERVER_HOST}" \
+            "docker login '${TCR_REGISTRY}' --username '${TCR_USERNAME}' --password-stdin"
+
+      - name: Sync compose.prod.yaml to production server
+        run: |
+          ssh -i ~/.ssh/deploy_key "${SERVER_USER}@${SERVER_HOST}" "mkdir -p '${DEPLOY_DIR}'"
+          scp -i ~/.ssh/deploy_key docker/compose.prod.yaml \
+            "${SERVER_USER}@${SERVER_HOST}:${DEPLOY_DIR}/compose.prod.yaml"
+
+      - name: Deploy with healthcheck and auto-rollback
+        run: |
+          ssh -i ~/.ssh/deploy_key "${SERVER_USER}@${SERVER_HOST}" \
+            "bash -s -- '${DEPLOY_DIR}' '${FULL_IMAGE}' '${IMAGE_TAG}' '${COMPOSE_PROJECT_NAME}' '${FRONTEND_HTTP_PORT}' '${API_UPSTREAM}'" <<'REMOTE_SCRIPT'
+          set -euo pipefail
+
+          DEPLOY_DIR="$1"
+          NEW_IMAGE="$2"
+          NEW_TAG="$3"
+          PROJECT_NAME="$4"
+          HTTP_PORT="$5"
+          API_UPSTREAM="$6"
+
+          for var_name in DEPLOY_DIR NEW_IMAGE NEW_TAG PROJECT_NAME HTTP_PORT API_UPSTREAM; do
+            if [ -z "${!var_name}" ]; then
+              echo "错误: 环境变量 ${var_name} 为空，请检查 GitHub Environment 'prod' 配置"
+              exit 1
+            fi
+          done
+
+          mkdir -p "$DEPLOY_DIR"
+          cd "$DEPLOY_DIR"
+          touch .env
+
+          # 读取当前环境配置与旧版本标签（用于失败自动回滚）
+          get_env() {
+            grep -E "^$1=" .env | tail -n1 | cut -d '=' -f2- || true
+          }
+
+          # 仅更新指定的 key，保留 .env 中其他字段（方便后续后端变量共用同一份 .env）
+          set_env() {
+            local key="$1"
+            local value="$2"
+            if grep -qE "^${key}=" .env; then
+              sed -i "s|^${key}=.*|${key}=${value}|" .env
+            else
+              printf '%s=%s\n' "$key" "$value" >> .env
+            fi
+          }
+
+          PREV_TAG="$(get_env FRONTEND_TAG)"
+          CONTAINER_NAME="${PROJECT_NAME}-frontend"
+
+          echo "准备发布生产版本: ${NEW_IMAGE}:${NEW_TAG} (当前版本: ${PREV_TAG:-none})"
+
+          set_env COMPOSE_PROJECT_NAME "$PROJECT_NAME"
+          set_env FRONTEND_IMAGE "$NEW_IMAGE"
+          set_env FRONTEND_TAG "$NEW_TAG"
+          set_env FRONTEND_HTTP_PORT "$HTTP_PORT"
+          set_env API_UPSTREAM "$API_UPSTREAM"
+
+          docker compose -f compose.prod.yaml pull frontend
+          docker compose -f compose.prod.yaml up -d frontend
+
+          # 轮询健康检查（最多 15 * 3s = 45s）
+          HEALTHY=0
+          for i in $(seq 1 15); do
+            STATUS="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$CONTAINER_NAME" 2>/dev/null || true)"
+            if [ "$STATUS" = "healthy" ] && curl -fsS "http://127.0.0.1:${HTTP_PORT}/healthz" >/dev/null 2>&1; then
+              echo "健康检查通过（第 ${i} 次探测），当前状态: ${STATUS}"
+              HEALTHY=1
+              break
+            fi
+            echo "等待容器就绪（${i}/15），当前状态: ${STATUS:-unknown}"
+            sleep 3
+          done
+
+          if [ "$HEALTHY" -ne 1 ]; then
+            echo "生产发布失败: 健康检查未在 45s 内通过，打印最近 50 行日志："
+            docker logs --tail 50 "$CONTAINER_NAME" || true
+
+            if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "init" ] && [ "$PREV_TAG" != "$NEW_TAG" ]; then
+              echo "自动回滚到上一个版本: ${PREV_TAG}"
+              set_env FRONTEND_TAG "$PREV_TAG"
+              docker compose -f compose.prod.yaml up -d frontend
+            else
+              echo "无可用的历史版本可回滚"
+            fi
+            exit 1
+          fi
+
+          # 清理悬空旧镜像，保护 40GB 系统盘
+          docker image prune -f
+          echo "生产服发布成功: ${NEW_IMAGE}:${NEW_TAG}"
+          REMOTE_SCRIPT
+
+      - name: Notify WeCom deployment result (optional)
+        if: always()
+        env:
+          WECOM_WEBHOOK_URL: ${{ secrets.WECOM_WEBHOOK_URL }}
+          IMAGE_TAG: ${{ needs.build-and-push.outputs.image_tag }}
+          JOB_STATUS: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$WECOM_WEBHOOK_URL" ]; then
+            echo "未配置 WECOM_WEBHOOK_URL，跳过企业微信发布结果通知"
+            exit 0
+          fi
+
+          if [ "$JOB_STATUS" = "success" ]; then
+            TITLE="前端生产发布成功"
+          else
+            TITLE="前端生产发布失败（状态: ${JOB_STATUS}）"
+          fi
+
+          CONTENT=$(cat <<EOF
+          ### ${TITLE}
+          > 版本 Tag：**${IMAGE_TAG}**
+          > 仓库：${GITHUB_REPOSITORY}
+          > 执行结果：${JOB_STATUS}
+          > 详情：[查看 GitHub Actions 日志](${RUN_URL})
+          EOF
+          )
+
+          PAYLOAD="$(jq -n --arg content "$CONTENT" '{msgtype: "markdown", markdown: {content: $content}}')"
+          curl -fsS -H 'Content-Type: application/json' -d "$PAYLOAD" "$WECOM_WEBHOOK_URL"
