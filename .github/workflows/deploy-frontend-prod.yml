@@ -1,10 +1,10 @@
 name: Deploy Frontend (Prod)
 
-# 复刻企业生产服流程：推送语义化版本 Tag（如 v0.1.0）自动构建并推送镜像 → 可选群通知 → 等待负责人审批 → 发布到生产
+# 复刻企业生产服流程：推送前端语义化版本 Tag（如 frontend-v0.1.0）自动构建并推送镜像 → 可选群通知 → 等待负责人审批 → 发布到生产
 on:
   push:
     tags:
-      - 'v*.*.*'
+      - 'frontend-v*.*.*'
 
 # 最小权限原则：仅授予读取仓库代码权限
 permissions:
@@ -51,10 +51,17 @@ jobs:
     needs: ci
     runs-on: ubuntu-latest
     outputs:
-      image_tag: ${{ github.ref_name }}
+      image_tag: ${{ steps.meta.outputs.image_tag }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Extract Docker image tag
+        id: meta
+        run: |
+          # 剥离 frontend- 前缀，使 Git Tag 为 frontend-v0.1.0，TCR 镜像标签保持干净的 v0.1.0
+          IMAGE_TAG="${GITHUB_REF_NAME#frontend-}"
+          echo "image_tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -74,7 +81,7 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: |
-            ${{ vars.TCR_REGISTRY }}/${{ vars.TCR_FRONTEND_IMAGE }}:${{ github.ref_name }}
+            ${{ vars.TCR_REGISTRY }}/${{ vars.TCR_FRONTEND_IMAGE }}:${{ steps.meta.outputs.image_tag }}
             ${{ vars.TCR_REGISTRY }}/${{ vars.TCR_FRONTEND_IMAGE }}:latest
           # 复用 GitHub Actions 缓存加速构建
           cache-from: type=gha
@@ -83,7 +90,8 @@ jobs:
       - name: Notify WeCom for approval (optional)
         env:
           WECOM_WEBHOOK_URL: ${{ secrets.WECOM_WEBHOOK_URL }}
-          IMAGE_TAG: ${{ github.ref_name }}
+          GIT_TAG: ${{ github.ref_name }}
+          IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ -z "$WECOM_WEBHOOK_URL" ]; then
@@ -93,7 +101,8 @@ jobs:
 
           CONTENT=$(cat <<EOF
           ### 前端生产镜像构建完成，待审批发布
-          > 版本 Tag：**${IMAGE_TAG}**
+          > Git Tag：**${GIT_TAG}**
+          > 镜像版本：**${IMAGE_TAG}**
           > 仓库：${GITHUB_REPOSITORY}
           > 触发人：${GITHUB_ACTOR}
           > 操作：[前往 GitHub Actions 审批发布](${RUN_URL})
@@ -108,7 +117,7 @@ jobs:
     name: Deploy to Production
     needs: build-and-push
     runs-on: ubuntu-latest
-    # 绑定 GitHub Environment "prod"：触发 Required reviewers 审批与 v*.*.* Tag 保护规则
+    # 绑定 GitHub Environment "prod"：触发 Required reviewers 审批与 frontend-v*.*.* Tag 保护规则
     # 不写 environment.url，避免在公开仓库页面暴露服务器 IP
     environment: prod
     env:
